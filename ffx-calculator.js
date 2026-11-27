@@ -1667,7 +1667,7 @@
       let selectedDate = null;
       let selectedType = null;
       let menus = 0;
-      let currentMonth = new Date();
+      let currentMonth; // set below, once the season window is known
       let isDateBlocked = false;
       let currentDiscount = 0;
       let calculatedValues = {};
@@ -1731,6 +1731,33 @@
 
       const today = new Date();
       today.setHours(0, 0, 0, 0);
+
+      // Booking season shown in the calendar. Outside this window every day
+      // is greyed out and the arrows stop at its first and last month.
+      const SEASON_START = new Date(2027, 3, 1);   // 1 April 2027
+      const SEASON_END = new Date(2027, 9, 31);    // 31 October 2027
+      const minDate = today > SEASON_START ? today : SEASON_START;
+      const minMonthStart = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
+      const seasonEndMonthStart = new Date(SEASON_END.getFullYear(), SEASON_END.getMonth(), 1);
+      const mobileQuery = window.matchMedia('(max-width: 640px)');
+
+      // Last month allowed in the left (or only) slot: on desktop two months
+      // show side by side, so the left one stops a month before the season ends.
+      function maxMonthStart() {
+        if (mobileQuery.matches) return seasonEndMonthStart;
+        const m = new Date(seasonEndMonthStart.getFullYear(), seasonEndMonthStart.getMonth() - 1, 1);
+        return m < minMonthStart ? minMonthStart : m;
+      }
+
+      function clampMonth(d) {
+        const start = new Date(d.getFullYear(), d.getMonth(), 1);
+        if (start < minMonthStart) return new Date(minMonthStart);
+        const max = maxMonthStart();
+        if (start > max) return new Date(max);
+        return start;
+      }
+
+      currentMonth = new Date(minMonthStart);
 
       // ========================================
       // UTILITY FUNCTIONS
@@ -1878,7 +1905,7 @@
         for (let day = 1; day <= daysInMonth; day++) {
           const date = new Date(year, month, day);
           const isToday = date.getTime() === today.getTime();
-          const isPast = date < today;
+          const isPast = date < minDate || date > SEASON_END;
           const isBlockedDate = isBlocked(date);
           const isDiscountedDate = isDiscounted(date);
           const isOpenEventDate = isOpenEvent(date);
@@ -1911,6 +1938,7 @@
       }
 
       function renderCalendar() {
+        currentMonth = clampMonth(currentMonth);
         const leftYear = currentMonth.getFullYear();
         const leftMonth = currentMonth.getMonth();
         const rightDate = new Date(leftYear, leftMonth + 1, 1);
@@ -1923,11 +1951,12 @@
         renderMonth(leftYear, leftMonth, calendarDays1);
         renderMonth(rightYear, rightMonth, calendarDays2);
 
-        // Disable prev (month + year) when showing the current real-world month
-        const todayMonthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+        // Arrows stop at the season edges
         const currMonthStart = new Date(leftYear, leftMonth, 1);
-        prevMonthBtn.disabled = currMonthStart <= todayMonthStart;
-        prevYearBtn.disabled = currMonthStart <= todayMonthStart;
+        prevMonthBtn.disabled = currMonthStart <= minMonthStart;
+        prevYearBtn.disabled = currMonthStart <= minMonthStart;
+        nextMonthBtn.disabled = currMonthStart >= maxMonthStart();
+        nextYearBtn.disabled = currMonthStart >= maxMonthStart();
       }
 
       function handleDayClick(e) {
@@ -2414,25 +2443,25 @@
       });
 
       nextMonthBtn.addEventListener('click', function() {
+        if (this.disabled) return;
         currentMonth.setMonth(currentMonth.getMonth() + 1);
         renderCalendar();
       });
 
       nextYearBtn.addEventListener('click', function() {
+        if (this.disabled) return;
         currentMonth.setFullYear(currentMonth.getFullYear() + 1);
         renderCalendar();
       });
 
       prevYearBtn.addEventListener('click', function() {
         if (this.disabled) return;
-        const todayMonthStart = new Date(today.getFullYear(), today.getMonth(), 1);
         currentMonth.setFullYear(currentMonth.getFullYear() - 1);
-        // Don't let a year jump land in the past — clamp to the current month.
-        if (new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1) < todayMonthStart) {
-          currentMonth = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-        }
-        renderCalendar();
+        renderCalendar(); // clampMonth keeps a year jump inside the season
       });
+
+      // Desktop shows two months, mobile one: re-clamp when the layout flips
+      mobileQuery.addEventListener('change', renderCalendar);
 
       // Touch swipe for single-month mobile view (also works on desktop touchscreens)
       let touchStartX = 0;
@@ -2447,7 +2476,7 @@
         const dy = e.changedTouches[0].clientY - touchStartY;
         if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx)) return;
         if (dx < 0) {
-          nextMonthBtn.click();
+          if (!nextMonthBtn.disabled) nextMonthBtn.click();
         } else if (!prevMonthBtn.disabled) {
           prevMonthBtn.click();
         }
